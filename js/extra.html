@@ -1,0 +1,548 @@
+/ game.js — Mobius HotWheels Solo
+// Configs principais: setas controlam o carro.
+// Estrutura: o carro percorre parâmetro u (0..2PI) e pode mover lateralmente na largura v do strip.
+// Laps contam quando u atravessa 0 no sentido positivo.
+
+importOrAttach();
+
+function importOrAttach(){
+  // Se usado em ambiente que não suporta modules, este arquivo roda normalmente
+  main();
+}
+
+function main(){
+  // --- Cena, câmera, renderer ---
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xfff8ec); // tom quente de fundo
+  const camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 2000);
+  camera.position.set(0, 8, 22);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  document.body.appendChild(renderer.domElement);
+
+  // --- Luzes (amarelo/laranja vibe) ---
+  const amb = new THREE.AmbientLight(0xffffff, 0.45);
+  scene.add(amb);
+
+  const sun = new THREE.DirectionalLight(0xfff1c7, 1.0);
+  sun.position.set(30, 60, 10);
+  sun.castShadow = true;
+  sun.shadow.bias = -0.001;
+  sun.shadow.mapSize.set(2048, 2048);
+  scene.add(sun);
+
+  // --- chão simples para contraste ---
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(600, 600),
+    new THREE.MeshStandardMaterial({ color: 0xfff6e6 })
+  );
+  ground.rotation.x = -Math.PI/2;
+  ground.position.y = -5;
+  scene.add(ground);
+
+  // --- Textura de asfalto (pista) ---
+  const loader = new THREE.TextureLoader();
+  const asphaltURL = 'https://i.ibb.co/z79Q44C/asphalt.jpg';
+  const asphalt = loader.load(asphaltURL, tex => {
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(6, 30);
+  });
+
+  // --- Parâmetros da fita de Möbius ---
+  const R = 15;           // raio base
+  const halfWidth = 1.8;  // metade da largura da fita
+  const radialSegments = 400;
+  const widthSegments = 32;
+
+  // Parametrização: (u in [0, 2PI], v in [-w, w])
+  function mobiusPos(u, v, target){
+    // u em radianos
+    // fórmula clássica da fita de Möbius:
+    // x = (R + v * cos(u/2)) * cos(u)
+    // y = v * sin(u/2)
+    // z = (R + v * cos(u/2)) * sin(u)
+    const cu = Math.cos(u), su = Math.sin(u);
+    const c2 = Math.cos(u/2), s2 = Math.sin(u/2);
+    const x = (R + v * c2) * cu;
+    const y = v * s2;
+    const z = (R + v * c2) * su;
+    target.set(x, y, z);
+  }
+
+  // --- Gerar geometria da fita usando BufferGeometry ---
+  const pos = [];
+  const nor = [];
+  const uv = [];
+  const indices = [];
+
+  for (let i=0;i<=radialSegments;i++){
+    const u = (i / radialSegments) * Math.PI * 2;
+    for (let j=0;j<=widthSegments;j++){
+      const v = -halfWidth + (j/widthSegments) * (halfWidth*2);
+      const p = new THREE.Vector3();
+      mobiusPos(u, v, p);
+      pos.push(p.x, p.y, p.z);
+
+      // calc approx normal by central differences
+      const eps = 0.0001;
+      const pU = new THREE.Vector3(), pV = new THREE.Vector3();
+      mobiusPos(u + eps, v, pU);
+      mobiusPos(u, v + eps, pV);
+      const tangentU = pU.clone().sub(p);
+      const tangentV = pV.clone().sub(p);
+      const normal = tangentU.clone().cross(tangentV).normalize();
+      nor.push(normal.x, normal.y, normal.z);
+
+      uv.push(i / radialSegments, j / widthSegments);
+    }
+  }
+
+  for (let i=0;i<radialSegments;i++){
+    for (let j=0;j<widthSegments;j++){
+      const a = i*(widthSegments+1) + j;
+      const b = (i+1)*(widthSegments+1) + j;
+      const c = (i+1)*(widthSegments+1) + (j+1);
+      const d = i*(widthSegments+1) + (j+1);
+      indices.push(a,b,d);
+      indices.push(b,c,d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(indices);
+  geo.computeBoundingSphere();
+
+  const trackMat = new THREE.MeshStandardMaterial({
+    map: asphalt,
+    color: 0x333333,
+    metalness: 0.3,
+    roughness: 0.6,
+    side: THREE.DoubleSide
+  });
+  const track = new THREE.Mesh(geo, trackMat);
+  track.castShadow = true;
+  track.receiveShadow = true;
+  scene.add(track);
+
+  // --- Adiciona borda brilhante laranja pra ficar estiloso ---
+  const edgeMat = new THREE.MeshStandardMaterial({
+    color: 0xffa84d,
+    emissive: 0xff7b2b,
+    emissiveIntensity: 0.12,
+    roughness: 0.6,
+    metalness: 0.7,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.95
+  });
+  // borda interior/outside: reutilizar geo mas com escala levemente menor para criar borda
+  const edge = new THREE.Mesh(geo.clone(), edgeMat);
+  edge.scale.set(0.99, 0.99, 0.99);
+  scene.add(edge);
+
+  // --- Linha central (sutil) ---
+  const centerPts = [];
+  const centerSegments = 800;
+  for (let i=0;i<=centerSegments;i++){
+    const u = (i/centerSegments) * Math.PI * 2;
+    const p = new THREE.Vector3();
+    mobiusPos(u, 0, p);
+    centerPts.push(p.x, p.y + 0.02, p.z);
+  }
+  const centerGeo = new THREE.BufferGeometry();
+  centerGeo.setAttribute('position', new THREE.Float32BufferAttribute(centerPts, 3));
+  const centerMat = new THREE.LineBasicMaterial({ color: 0xffffcc, linewidth: 2, opacity: 0.9 });
+  const centerLine = new THREE.Line(centerGeo, centerMat);
+  scene.add(centerLine);
+
+  // --- Criar carrinho estilo HotWheels com cor do jogador ---
+function criarCarro(){
+    const g = new THREE.Group();
+
+    // Pega a cor escolhida do jogador ou usa vermelho como fallback
+    const corEscolhida = localStorage.getItem("corCarro") || "#ff3b3b";
+
+    // corpo
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 0.6, 3.2),
+      new THREE.MeshStandardMaterial({ 
+          color: corEscolhida, 
+          metalness: 0.8, 
+          roughness: 0.2,
+          emissive: new THREE.Color(corEscolhida),
+          emissiveIntensity: 0.15
+      })
+    );
+    body.position.y = 0.6;
+    body.castShadow = true;
+    g.add(body);
+
+    // cabine
+    const cabin = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.45, 1.0),
+      new THREE.MeshStandardMaterial({ 
+          color: 0x222222, 
+          metalness: 0.7, 
+          roughness: 0.2,
+          emissive: new THREE.Color(corEscolhida),
+          emissiveIntensity: 0.05
+      })
+    );
+    cabin.position.set(0, 0.95, 0.1);
+    g.add(cabin);
+
+    // spoiler
+    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.12, 0.35),
+      new THREE.MeshStandardMaterial({ 
+          color: corEscolhida, 
+          metalness: 0.7, 
+          roughness: 0.18,
+          emissive: new THREE.Color(corEscolhida),
+          emissiveIntensity: 0.12
+      }));
+    spoiler.position.set(0, 0.82, -1.2);
+    g.add(spoiler);
+
+    // rodas continuam pretas
+    const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.36, 18);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.3, roughness: 0.5 });
+    function addWheel(x,z){
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.rotation.z = Math.PI/2;
+      w.position.set(x, 0.25, z);
+      w.castShadow = true;
+      g.add(w);
+    }
+    addWheel(-0.95, 1.15);
+    addWheel(0.95, 1.15);
+    addWheel(-0.95, -1.15);
+    addWheel(0.95, -1.15);
+
+    return g;
+}
+
+const car = criarCarro();
+scene.add(car);
+
+
+  // --- Jogabilidade: parametros do carro ---
+  let uPos = 0.0;         // parametro u no domínio [0..2PI)
+  let vPos = 0.0;         // lateral na fita, -halfWidth..halfWidth
+  let speed = 0.0;
+  const MAX_SPEED = 0.018; // controle fino: quanto maior, mais rápido per frame
+  const ACC = 0.00036;
+  const BRAKE = 0.0008;
+  const FRICTION = 0.995;
+  const LATERAL_SPEED = 0.035; // quanto muda v por frame ao apertar arrow left/right
+
+  // Laps
+  let laps = 0;
+  let prevU = uPos;
+
+  // Controles
+  const keys = {};
+  window.addEventListener('keydown', e => keys[e.code] = true);
+  window.addEventListener('keyup', e => keys[e.code] = false);
+
+  // Reiniciar
+  document.getElementById('restart').addEventListener('click', () => {
+    uPos = 0.001;
+    vPos = 0;
+    speed = 0;
+    laps = 0;
+    prevU = uPos;
+    updateHUD();
+  });
+
+  // Helper: obter posição e tangente (derivada) em (u,v)
+  function sampleMobius(u, v){
+    // u em [0..2PI]
+    const cu = Math.cos(u), su = Math.sin(u);
+    const c2 = Math.cos(u/2), s2 = Math.sin(u/2);
+    const x = (R + v * c2) * cu;
+    const y = v * s2;
+    const z = (R + v * c2) * su;
+
+    // Derivada parcial em u (tangent along u):
+    // dx/du, dy/du, dz/du (approx numeric for stability)
+    const du = 0.0001;
+    const cu2 = Math.cos(u+du), su2 = Math.sin(u+du);
+    const c22 = Math.cos((u+du)/2), s22 = Math.sin((u+du)/2);
+    const x2 = (R + v * c22) * cu2;
+    const y2 = v * s22;
+    const z2 = (R + v * c22) * su2;
+    const tangent = new THREE.Vector3(x2 - x, y2 - y, z2 - z).normalize();
+
+    // lateral direction (approx perpendicular in surface) ; compute derivative in v
+    const dv = 0.0001;
+    const v2 = v + dv;
+    const x3 = (R + v2 * c2) * cu;
+    const y3 = v2 * s2;
+    const z3 = (R + v2 * c2) * su;
+    const lateral = new THREE.Vector3(x3 - x, y3 - y, z3 - z).normalize();
+
+    return { pos: new THREE.Vector3(x,y,z), tangent, lateral };
+  }
+
+  // HUD
+  const speedEl = document.getElementById('speed');
+  const lapsEl = document.getElementById('laps');
+  function updateHUD(){
+    speedEl.innerText = (speed / MAX_SPEED * 100).toFixed(0) + '%';
+    lapsEl.innerText = laps;
+  }
+
+  // Inicializa
+  function placeCar(){
+    const s = sampleMobius(uPos, vPos);
+    car.position.copy(s.pos);
+    // elevar um tiquinho pra evitar clipping
+    car.position.y += 0.12;
+    // orientar carro: fazer look along tangent with up vector from normal cross
+    const ahead = sampleMobius((uPos + 0.01) % (Math.PI*2), vPos);
+    car.lookAt(ahead.pos);
+  }
+  placeCar();
+  updateHUD();
+
+  // --- Loop de animação ---
+  let last = performance.now();
+  function loop(){
+    const now = performance.now();
+    const dt = Math.min((now - last)/16.666, 4.0); // ~frames multiplier
+    last = now;
+
+    // Controls input
+    if (keys['ArrowUp']) speed += ACC * dt;
+    else speed -= BRAKE * dt * 0.6; // desacelera naturalmente se não acelerar
+    if (keys['ArrowDown']) speed -= BRAKE * dt;
+
+    // lateral control
+    if (keys['ArrowLeft']) vPos -= LATERAL_SPEED * dt;
+    if (keys['ArrowRight']) vPos += LATERAL_SPEED * dt;
+
+    // clamp lateral inside strip
+    vPos = Math.max(-halfWidth+0.08, Math.min(halfWidth-0.08, vPos));
+
+    // friction and speed clamp
+    speed *= FRICTION;
+    speed = Math.max(-0.01, Math.min(MAX_SPEED, speed));
+
+    // advance u (forward along track) by speed (relative)
+    // because Möbius length not uniform, scale move by local metric approx:
+    // use tangent length approx per small du to map speed->du
+    // numeric approach: find small du that moves roughly speed units:
+    // iterate a small number to avoid heavy math: approximate du = speed * 1.8
+    let du = speed * 1.8 * dt;
+    uPos = (uPos + du) % (Math.PI * 2);
+
+    // lap detection: detect crossing u from near 2PI to near 0 in positive direction
+    if (prevU > Math.PI*1.6 && uPos < Math.PI*0.4 && speed > 0.0005){
+      laps += 1;
+    }
+    prevU = uPos;
+
+    // place and orient car
+    const sample = sampleMobius(uPos, vPos);
+    car.position.copy(sample.pos);
+    car.position.y += 0.12;
+    // Orient: face along tangent but keep 'up' aligned with surface normal approx:
+    const ahead = sampleMobius((uPos + 0.02) % (Math.PI*2), vPos);
+    // build pseudo-up via cross of tangent and lateral
+    const up = sample.lateral.clone().cross(sample.tangent).normalize();
+    // matrix basis
+    const m = new THREE.Matrix4();
+    const zAxis = sample.tangent.clone().normalize();
+    const yAxis = up.clone().normalize();
+    const xAxis = new THREE.Vector3().crossVectors(yAxis, zAxis).normalize();
+    m.makeBasis(xAxis, yAxis, zAxis);
+    car.quaternion.setFromRotationMatrix(m);
+
+    // Camera follow: behind the car offset along negative tangent
+    const camOffset = sample.tangent.clone().multiplyScalar(-7).add(new THREE.Vector3(0,3,0));
+    const camPos = sample.pos.clone().add(camOffset);
+    camera.position.lerp(camPos, 0.12);
+    camera.lookAt(sample.pos);
+
+    // subtle tilt for fun: rotate wheels visually (not separate wheel objects here)
+    // update HUD
+    updateHUD();
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(loop);
+  }
+
+  // Resize handler
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // Start
+  loop();
+}
+// Linha de chegada
+const finishLineMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+const finishLineGeo = new THREE.PlaneGeometry(halfWidth*2, 0.05);
+const finishLine = new THREE.Mesh(finishLineGeo, finishLineMat);
+
+// Coloca a linha no início do percurso (u = 0)
+const finishPos = new THREE.Vector3();
+mobiusPos(0, 0, finishPos);
+finishLine.position.copy(finishPos);
+finishLine.position.y += 0.02; // levanta um pouco
+finishLine.rotation.x = -Math.PI/2; // fica horizontal
+scene.add(finishLine);
+
+// Detecta cruzamento da linha de chegada
+if (prevU > Math.PI*1.95 && uPos < Math.PI*0.05 && speed > 0.0005){
+    // Passou a linha de chegada
+    // Salva tempo ou classificação
+    const nome = localStorage.getItem("nomeJogador") || "Player";
+    const tempo = performance.now(); // tempo atual (ms)
+    
+    // Salva no localStorage como array de objetos
+    let ranking = JSON.parse(localStorage.getItem("ranking")) || [];
+    ranking.push({ nome, tempo });
+    // Ordena por tempo
+    ranking.sort((a,b) => a.tempo - b.tempo);
+    localStorage.setItem("ranking", JSON.stringify(ranking));
+
+    // Vai para página de classificação
+    window.location.href = "ranking.html";
+}
+
+ranking
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ranking — Mobius Jogadores</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Arial Black', sans-serif;
+      background: linear-gradient(160deg, #0f0c29, #302b63, #24243e);
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      min-height: 100vh;
+    }
+
+    h1 {
+      margin-top: 40px;
+      font-size: 3em;
+      color: #ff7b2b;
+      text-shadow: 0 0 10px #ff7b2b, 0 0 20px #ff7b2b;
+    }
+
+    .ranking-container {
+      margin-top: 40px;
+      width: 90%;
+      max-width: 600px;
+      background: rgba(0,0,0,0.6);
+      border: 2px solid #ff7b2b;
+      border-radius: 20px;
+      padding: 20px;
+      box-shadow: 0 0 20px #ff7b2b, 0 0 40px #ff7b2b inset;
+    }
+
+    .player {
+      display: flex;
+      justify-content: space-between;
+      padding: 10px 15px;
+      margin: 8px 0;
+      background: rgba(255,255,255,0.05);
+      border-radius: 12px;
+      font-size: 1.2em;
+      transition: 0.2s;
+    }
+
+    .player:hover {
+      background: rgba(255,123,43,0.2);
+      transform: scale(1.02);
+    }
+
+    .rank {
+      font-weight: bold;
+      color: #ffdb6a;
+      margin-right: 10px;
+    }
+
+    .time {
+      font-family: monospace;
+      color: #a6ff00;
+    }
+
+    .back-btn {
+      margin: 30px;
+      padding: 12px 25px;
+      font-size: 1.2em;
+      background: #ff7b2b;
+      color: #fff;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+      box-shadow: 0 0 10px #ff7b2b, 0 0 20px #ff7b2b inset;
+      transition: 0.2s;
+    }
+
+    .back-btn:hover {
+      background: #ffa84d;
+      box-shadow: 0 0 15px #ffa84d, 0 0 25px #ffa84d inset;
+    }
+  </style>
+</head>
+<body>
+  <h1>🏁 Ranking de Velocidade</h1>
+
+  <div class="ranking-container" id="rankingContainer">
+    <!-- Jogadores aparecerão aqui -->
+  </div>
+
+  <button class="back-btn" onclick="window.location.href='index.html'">Voltar ao Jogo</button>
+
+  <script>
+    // Puxa ranking do localStorage
+    let ranking = JSON.parse(localStorage.getItem('ranking')) || [];
+
+    // Ordena por tempo (mais rápido primeiro)
+    ranking.sort((a,b) => a.tempo - b.tempo);
+
+    const container = document.getElementById('rankingContainer');
+
+    if(ranking.length === 0){
+      container.innerHTML = '<p style="text-align:center;">Nenhum jogador ainda!</p>';
+    } else {
+      ranking.forEach((player, index) => {
+        const div = document.createElement('div');
+        div.className = 'player';
+        const rankSpan = document.createElement('span');
+        rankSpan.className = 'rank';
+        rankSpan.innerText = `${index+1}º`;
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'name';
+        nameSpan.innerText = player.nome;
+        const timeSpan = document.createElement('span');
+        timeSpan.className = 'time';
+        timeSpan.innerText = `${(player.tempo/1000).toFixed(2)}s`;
+        div.appendChild(rankSpan);
+        div.appendChild(nameSpan);
+        div.appendChild(timeSpan);
+        container.appendChild(div);
+      });
+    }
+  </script>
+</body>
+</html>

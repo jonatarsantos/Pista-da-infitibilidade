@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ranking — Mobius HotWheels</title>
+<style>
+    body {
+        margin: 0;
+        font-family: 'Arial', sans-serif;
+        background: linear-gradient(180deg, #1a1a1a, #111111);
+        color: #fff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+
+    h1 {
+        margin-top: 30px;
+        font-size: 3em;
+        color: #ff7b2b;
+        text-shadow: 2px 2px 5px #000;
+    }
+
+    table {
+        border-collapse: collapse;
+        margin: 20px 0;
+        width: 90%;
+        max-width: 800px;
+        background: rgba(255,255,255,0.05);
+        box-shadow: 0 0 20px rgba(255,123,43,0.4);
+        border-radius: 12px;
+        overflow: hidden;
+    }
+
+    th, td {
+        padding: 15px;
+        text-align: center;
+    }
+
+    th {
+        background: rgba(255,123,43,0.9);
+        color: #fff;
+        font-size: 1.2em;
+    }
+
+    tr:nth-child(even) {
+        background: rgba(255,123,43,0.15);
+    }
+
+    tr:hover {
+        background: rgba(255,123,43,0.3);
+        cursor: pointer;
+        transform: scale(1.02);
+        transition: 0.2s;
+    }
+
+    button {
+        margin: 10px;
+        padding: 12px 25px;
+        font-size: 1.1em;
+        background: #ff7b2b;
+        color: #fff;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        box-shadow: 0 4px 10px rgba(255,123,43,0.5);
+        transition: 0.2s;
+    }
+
+    button:hover {
+        background: #ffa84d;
+        transform: scale(1.05);
+    }
+
+    .medal {
+        width: 25px;
+        vertical-align: middle;
+    }
+</style>
+</head>
+<body>
+
+<h1>🏁 Ranking de Jogadores</h1>
+
+<table>
+    <thead>
+        <tr>
+            <th>Posição</th>
+            <th>Jogador</th>
+            <th>Tempo (s)</th>
+        </tr>
+    </thead>
+    <tbody id="rankingBody">
+        <!-- Linhas geradas pelo JS -->
+    </tbody>
+</table>
+
+<div>
+    <button id="backBtn">Voltar para o Jogo</button>
+    <button id="resetBtn">Resetar Ranking</button>
+</div>
+
+<script>
+    function renderRanking() {
+        const tbody = document.getElementById("rankingBody");
+        tbody.innerHTML = "";
+
+        let ranking = JSON.parse(localStorage.getItem("ranking")) || [];
+        ranking.sort((a,b) => a.tempo - b.tempo);
+
+        ranking.forEach((player, index) => {
+            const tr = document.createElement("tr");
+            const posTd = document.createElement("td");
+            const nomeTd = document.createElement("td");
+            const tempoTd = document.createElement("td");
+
+            // Medalhas para os 3 primeiros
+            let medal = "";
+            if(index === 0) medal = "🥇 ";
+            else if(index === 1) medal = "🥈 ";
+            else if(index === 2) medal = "🥉 ";
+
+            posTd.textContent = medal + (index + 1);
+            nomeTd.textContent = player.nome;
+            tempoTd.textContent = ((player.tempo)/1000).toFixed(2);
+
+            tr.appendChild(posTd);
+            tr.appendChild(nomeTd);
+            tr.appendChild(tempoTd);
+            tbody.appendChild(tr);
+        });
+    }
+
+    renderRanking();
+
+    document.getElementById("backBtn").addEventListener("click", () => {
+        window.location.href = "index.html"; // ou a página inicial do jogo
+    });
+
+    document.getElementById("resetBtn").addEventListener("click", () => {
+        localStorage.removeItem("ranking");
+        renderRanking();
+    });
+</script>
+
+</body>
+</html>
